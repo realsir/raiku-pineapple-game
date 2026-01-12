@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>RAIKU PINEAPPLE GAME</title>
+
+  <style>
+    @import url("https://fonts.googleapis.com/css2?family=Poppins:wght@400;700;800&display=swap");
+
+    :root{
+      --bg: #c0ff38;
+      --ink: #0c1200;
+    }
+
+    *{ box-sizing: border-box; }
+    html, body{ height: 100%; }
+    body{
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "Poppins", system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      overflow: hidden;
+    }
+
+    canvas{
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+    }
+
+    .hud{
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      display: flex;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 14px;
+      background: rgba(255,255,255,.45);
+      border: 1px solid rgba(0,0,0,.08);
+      user-select: none;
+      pointer-events: none;
+      font-weight: 800;
+      letter-spacing: .02em;
+      opacity: 0;
+      transform: translateY(-6px);
+      transition: opacity .2s ease, transform .2s ease;
+    }
+    .hud.on{
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .hud .pill{
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: rgba(255,255,255,.55);
+      border: 1px solid rgba(0,0,0,.06);
+      min-width: 140px;
+      text-align: center;
+    }
+
+    .screen{
+      position: fixed;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      text-align: center;
+      padding: 24px;
+    }
+
+    .title{
+      margin: 0;
+      font-size: clamp(28px, 5vw, 56px);
+      font-weight: 800;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      opacity: 0;
+      transform: translateY(10px);
+      animation: fadeUp .9s ease forwards;
+      animation-delay: .15s;
+    }
+
+    .btn{
+      margin-top: 18px;
+      border: 0;
+      border-radius: 16px;
+      padding: 14px 26px;
+      background: #0c1200;
+      color: #fff;
+      cursor: pointer;
+      font-weight: 800;
+      letter-spacing: .10em;
+      text-transform: uppercase;
+      box-shadow: 0 14px 34px rgba(0,0,0,.20);
+      opacity: 0;
+      transform: translateY(10px);
+      animation: fadeUp .9s ease forwards;
+      animation-delay: .55s;
+    }
+    .btn:focus{ outline: 3px solid rgba(12,18,0,.25); outline-offset: 3px; }
+    .btn:active{ transform: translateY(11px) scale(.99); }
+
+    .hidden{ display: none !important; }
+
+    .result{
+      margin-top: 14px;
+      font-size: clamp(18px, 2.8vw, 30px);
+      font-weight: 800;
+      opacity: 0;
+      transform: translateY(10px);
+      animation: fadeUp .8s ease forwards;
+      animation-delay: .25s;
+    }
+
+    @keyframes fadeUp{
+      to{ opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+
+<body>
+  <canvas id="game"></canvas>
+
+  <div class="hud" id="hud">
+    <div class="pill">Score: <span id="score">0</span></div>
+    <div class="pill">Time: <span id="time">60.0</span>s</div>
+  </div>
+
+  <div class="screen" id="startScreen" aria-hidden="false">
+    <div>
+      <h1 class="title">RAIKU PINEAPPLE GAME</h1>
+      <button class="btn" id="startBtn">Start</button>
+    </div>
+  </div>
+
+  <div class="screen hidden" id="overScreen" aria-hidden="true">
+    <div>
+      <h1 class="title" style="animation-delay:.05s;">Game Over</h1>
+      <div class="result">Your score: <span id="finalScore">0</span></div>
+      <button class="btn" id="restartBtn" style="animation-delay:.45s;">Restart</button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    const hud = document.getElementById("hud");
+    const scoreEl = document.getElementById("score");
+    const timeEl = document.getElementById("time");
+
+    const startScreen = document.getElementById("startScreen");
+    const overScreen = document.getElementById("overScreen");
+
+    const startBtn = document.getElementById("startBtn");
+    const restartBtn = document.getElementById("restartBtn");
+    const finalScoreEl = document.getElementById("finalScore");
+
+    const playerImg = new Image(); playerImg.src = "1.png";
+    const goodImg = new Image();   goodImg.src = "2.png";
+    const badImg  = new Image();   badImg.src = "3.png";
+
+    const game = {
+      running: false,
+      durationMs: 60_000,
+      startTs: 0,
+      lastTs: 0,
+      raf: 0,
+      score: 0,
+      objects: [],
+      spawnTimer: 0,
+      nextSpawnMs: 350
+    };
+
+    const player = {
+      x: 0,
+      y: 0,
+      w: 64,
+      h: 64,
+      vx: 0,
+      speed: 520
+    };
+
+    const keys = { left: false, right: false };
+
+    function rand(min, max){ return Math.random() * (max - min) + min; }
+
+    function resize(){
+      const dpr = Math.max(1, Math.floor(window.devicePixelRatio || 1));
+      canvas.width = Math.floor(window.innerWidth * dpr);
+      canvas.height = Math.floor(window.innerHeight * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      player.y = window.innerHeight - 110;
+      player.x = window.innerWidth / 2 - player.w / 2;
+    }
+    window.addEventListener("resize", resize);
+
+    function rectOverlap(a, b){
+      return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    }
+
+    function spawn(){
+      const good = Math.random() < 0.72;
+      const size = good ? 46 : 52;
+
+      game.objects.push({
+        kind: good ? "good" : "bad",
+        x: rand(10, window.innerWidth - size - 10),
+        y: -size - rand(0, 140),
+        w: size,
+        h: size,
+        vy: rand(120, 280),
+        drift: rand(-18, 18)
+      });
+
+      game.nextSpawnMs = rand(240, 520);
+    }
+
+    function reset(){
+      game.score = 0;
+      game.objects = [];
+      game.spawnTimer = 0;
+      game.nextSpawnMs = 320;
+
+      scoreEl.textContent = String(game.score);
+      timeEl.textContent = "60.0";
+
+      player.y = window.innerHeight - 110;
+      player.x = window.innerWidth / 2 - player.w / 2;
+    }
+
+    function start(){
+      reset();
+      game.running = true;
+      game.startTs = performance.now();
+      game.lastTs = game.startTs;
+
+      startScreen.classList.add("hidden");
+      startScreen.setAttribute("aria-hidden", "true");
+
+      overScreen.classList.add("hidden");
+      overScreen.setAttribute("aria-hidden", "true");
+
+      hud.classList.add("on");
+
+      game.raf = requestAnimationFrame(loop);
+    }
+
+    function end(){
+      game.running = false;
+      cancelAnimationFrame(game.raf);
+
+      hud.classList.remove("on");
+
+      finalScoreEl.textContent = String(game.score);
+      overScreen.classList.remove("hidden");
+      overScreen.setAttribute("aria-hidden", "false");
+    }
+
+    function update(dt, nowTs){
+      let dir = 0;
+      if(keys.left) dir -= 1;
+      if(keys.right) dir += 1;
+
+      player.vx = dir * player.speed;
+      player.x += player.vx * dt;
+
+      player.x = Math.max(10, Math.min(window.innerWidth - player.w - 10, player.x));
+
+      game.spawnTimer += dt * 1000;
+      while(game.spawnTimer >= game.nextSpawnMs){
+        game.spawnTimer -= game.nextSpawnMs;
+        spawn();
+      }
+
+      for(const o of game.objects){
+        o.y += o.vy * dt;
+        o.x += o.drift * dt;
+      }
+
+      const p = { x: player.x, y: player.y, w: player.w, h: player.h };
+      const keep = [];
+      for(const o of game.objects){
+        const hit = rectOverlap(p, o);
+        const off = o.y > window.innerHeight + 140;
+
+        if(hit){
+          game.score += (o.kind === "good") ? 1 : -1;
+          scoreEl.textContent = String(game.score);
+          continue;
+        }
+        if(off) continue;
+        keep.push(o);
+      }
+      game.objects = keep;
+
+      const elapsed = nowTs - game.startTs;
+      const remain = Math.max(0, game.durationMs - elapsed);
+      timeEl.textContent = (remain / 1000).toFixed(1);
+
+      if(remain <= 0) end();
+    }
+
+    function draw(){
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+
+      for(const o of game.objects){
+        const img = (o.kind === "good") ? goodImg : badImg;
+        if(img.complete && img.naturalWidth > 0){
+          ctx.drawImage(img, o.x, o.y, o.w, o.h);
+        }else{
+          ctx.fillStyle = (o.kind === "good") ? "rgba(12,18,0,.20)" : "rgba(255,0,0,.20)";
+          ctx.fillRect(o.x, o.y, o.w, o.h);
+        }
+      }
+
+      if(playerImg.complete && playerImg.naturalWidth > 0){
+        ctx.drawImage(playerImg, player.x, player.y, player.w, player.h);
+      }else{
+        ctx.fillStyle = "rgba(12,18,0,.25)";
+        ctx.fillRect(player.x, player.y, player.w, player.h);
+      }
+    }
+
+    function loop(ts){
+      if(!game.running) return;
+      const dt = Math.min(0.033, (ts - game.lastTs) / 1000);
+      game.lastTs = ts;
+
+      update(dt, ts);
+      draw();
+
+      if(game.running) game.raf = requestAnimationFrame(loop);
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if(!game.running) return;
+
+      if (["ArrowLeft","ArrowRight"].includes(e.key)) e.preventDefault();
+
+      if(e.key === "ArrowLeft") keys.left = true;
+      if(e.key === "ArrowRight") keys.right = true;
+    }, { passive: false });
+
+    window.addEventListener("keyup", (e) => {
+      if(e.key === "ArrowLeft") keys.left = false;
+      if(e.key === "ArrowRight") keys.right = false;
+    });
+
+    startBtn.addEventListener("click", start);
+    restartBtn.addEventListener("click", start);
+
+    resize();
+  </script>
+</body>
+</html>
