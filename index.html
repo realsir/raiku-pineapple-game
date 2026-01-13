@@ -29,6 +29,41 @@
       width: 100vw;
       height: 100vh;
       display: block;
+      z-index: 1;
+    }
+
+    .fall-layer{
+      position: fixed;
+      inset: 0;
+      overflow: hidden;
+      z-index: 2;
+      pointer-events: none;
+    }
+    .fall-layer.hidden{ display: none !important; }
+
+    .fall-item{
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: var(--s, 56px);
+      height: var(--s, 56px);
+      opacity: var(--o, 0.9);
+      transform: translate3d(0, -140px, 0);
+      animation: fall var(--d, 9s) linear infinite;
+      animation-delay: 0s;
+      will-change: transform;
+    }
+    .fall-item img{
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+      filter: drop-shadow(0 10px 16px rgba(0,0,0,.10));
+    }
+
+    @keyframes fall{
+      from { transform: translate3d(0, -160px, 0) rotate(var(--r0, 0deg)); }
+      to   { transform: translate3d(0, calc(100vh + 220px), 0) rotate(var(--r1, 360deg)); }
     }
 
     .hud{
@@ -48,6 +83,7 @@
       opacity: 0;
       transform: translateY(-6px);
       transition: opacity .2s ease, transform .2s ease;
+      z-index: 4;
     }
     .hud.on{
       opacity: 1;
@@ -69,6 +105,7 @@
       place-items: center;
       text-align: center;
       padding: 24px;
+      z-index: 5;
     }
 
     .title{
@@ -124,6 +161,8 @@
 <body>
   <canvas id="game"></canvas>
 
+  <div class="fall-layer" id="fallLayer" aria-hidden="false"></div>
+
   <div class="hud" id="hud">
     <div class="pill">Score: <span id="score">0</span></div>
     <div class="pill">Time: <span id="time">60.0</span>s</div>
@@ -159,9 +198,96 @@
     const restartBtn = document.getElementById("restartBtn");
     const finalScoreEl = document.getElementById("finalScore");
 
+    function rand(min, max){ return Math.random() * (max - min) + min; }
+    function pick(arr){ return arr[(Math.random() * arr.length) | 0]; }
+
+    const fallLayer = document.getElementById("fallLayer");
+
+    const FALL_SRCS = ["2.png"];
+
+    const DENSITY = 1.6;
+
+    function makeFallItem(){
+      const el = document.createElement("div");
+      el.className = "fall-item";
+
+      const img = document.createElement("img");
+      img.src = pick(FALL_SRCS);
+      img.alt = "";
+      img.decoding = "async";
+      el.appendChild(img);
+
+      const size = rand(34, 80);
+      const left = rand(-20, window.innerWidth - size + 20);
+      const duration = rand(7.0, 12.5);
+      const opacity = rand(0.55, 0.95);
+      const r0 = rand(-25, 25);
+      const r1 = r0 + rand(220, 520) * (Math.random() < 0.5 ? -1 : 1);
+
+      el.style.left = left + "px";
+      el.style.setProperty("--s", size + "px");
+      el.style.setProperty("--d", duration + "s");
+      el.style.setProperty("--o", opacity);
+      el.style.setProperty("--r0", r0 + "deg");
+      el.style.setProperty("--r1", r1 + "deg");
+
+      el.style.animationDelay = (-Math.random() * duration) + "s";
+
+      return el;
+    }
+
+    function desiredFallCount(){
+      const cell = 120;
+      const base = Math.ceil((window.innerWidth * window.innerHeight) / (cell * cell));
+      return Math.max(18, Math.floor(base * DENSITY));
+    }
+
+    function startFalling(){
+      fallLayer.classList.remove("hidden");
+      fallLayer.setAttribute("aria-hidden", "false");
+
+      fallLayer.innerHTML = "";
+      const count = desiredFallCount();
+      for(let i = 0; i < count; i++){
+        fallLayer.appendChild(makeFallItem());
+      }
+    }
+
+    function stopFalling(){
+      fallLayer.classList.add("hidden");
+      fallLayer.setAttribute("aria-hidden", "true");
+      fallLayer.innerHTML = "";
+    }
+
+    function isStartVisible(){
+      return !startScreen.classList.contains("hidden");
+    }
+
     const playerImg = new Image(); playerImg.src = "1.png";
-    const goodImg = new Image();   goodImg.src = "2.png";
-    const badImg  = new Image();   badImg.src = "3.png";
+    const goodImg   = new Image(); goodImg.src   = "2.png";
+    const badImg    = new Image(); badImg.src    = "3.png";
+    const bonusImg  = new Image(); bonusImg.src  = "4.png"; 
+    const magnetImg = new Image(); magnetImg.src = "5.png";
+
+    const SIZES = {
+      player: 84,
+      good: 62,
+      bad: 70,
+      bonus: 66,
+      magnet: 64
+    };
+
+    const MAGNET = {
+      durationMs: 7000,
+      radius: 240,
+      pull: 900,
+      spawnChance: 0.06
+    };
+
+    const BONUS = {
+      points: 10,
+      spawnChance: 0.025 
+    };
 
     const game = {
       running: false,
@@ -172,21 +298,20 @@
       score: 0,
       objects: [],
       spawnTimer: 0,
-      nextSpawnMs: 350
+      nextSpawnMs: 350,
+      magnetUntilTs: 0
     };
 
     const player = {
       x: 0,
       y: 0,
-      w: 64,
-      h: 64,
+      w: SIZES.player,
+      h: SIZES.player,
       vx: 0,
       speed: 520
     };
 
     const keys = { left: false, right: false };
-
-    function rand(min, max){ return Math.random() * (max - min) + min; }
 
     function resize(){
       const dpr = Math.max(1, Math.floor(window.devicePixelRatio || 1));
@@ -196,6 +321,8 @@
 
       player.y = window.innerHeight - 110;
       player.x = window.innerWidth / 2 - player.w / 2;
+
+      if(isStartVisible()) startFalling();
     }
     window.addEventListener("resize", resize);
 
@@ -203,9 +330,45 @@
       return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
     }
 
+    function magnetActive(nowTs){
+      return nowTs < game.magnetUntilTs;
+    }
+
     function spawn(){
+      const r = Math.random();
+
+      if(r < BONUS.spawnChance){
+        const size = SIZES.bonus;
+        game.objects.push({
+          kind: "bonus",
+          x: rand(10, window.innerWidth - size - 10),
+          y: -size - rand(0, 140),
+          w: size,
+          h: size,
+          vy: rand(150, 260),
+          drift: rand(-18, 18)
+        });
+        game.nextSpawnMs = rand(360, 720);
+        return;
+      }
+
+      if(r < BONUS.spawnChance + MAGNET.spawnChance){
+        const size = SIZES.magnet;
+        game.objects.push({
+          kind: "magnet",
+          x: rand(10, window.innerWidth - size - 10),
+          y: -size - rand(0, 140),
+          w: size,
+          h: size,
+          vy: rand(150, 260),
+          drift: rand(-18, 18)
+        });
+        game.nextSpawnMs = rand(300, 650);
+        return;
+      }
+
       const good = Math.random() < 0.72;
-      const size = good ? 46 : 52;
+      const size = good ? SIZES.good : SIZES.bad;
 
       game.objects.push({
         kind: good ? "good" : "bad",
@@ -225,12 +388,24 @@
       game.objects = [];
       game.spawnTimer = 0;
       game.nextSpawnMs = 320;
+      game.magnetUntilTs = 0;
 
       scoreEl.textContent = String(game.score);
       timeEl.textContent = "60.0";
 
+      player.w = SIZES.player;
+      player.h = SIZES.player;
       player.y = window.innerHeight - 110;
       player.x = window.innerWidth / 2 - player.w / 2;
+    }
+
+    function showStartScreen(){
+      startScreen.classList.remove("hidden");
+      startScreen.setAttribute("aria-hidden", "false");
+      overScreen.classList.add("hidden");
+      overScreen.setAttribute("aria-hidden", "true");
+      hud.classList.remove("on");
+      startFalling();
     }
 
     function start(){
@@ -246,6 +421,7 @@
       overScreen.setAttribute("aria-hidden", "true");
 
       hud.classList.add("on");
+      stopFalling();
 
       game.raf = requestAnimationFrame(loop);
     }
@@ -255,8 +431,8 @@
       cancelAnimationFrame(game.raf);
 
       hud.classList.remove("on");
-
       finalScoreEl.textContent = String(game.score);
+
       overScreen.classList.remove("hidden");
       overScreen.setAttribute("aria-hidden", "false");
     }
@@ -268,7 +444,6 @@
 
       player.vx = dir * player.speed;
       player.x += player.vx * dt;
-
       player.x = Math.max(10, Math.min(window.innerWidth - player.w - 10, player.x));
 
       game.spawnTimer += dt * 1000;
@@ -282,17 +457,50 @@
         o.x += o.drift * dt;
       }
 
+      if(magnetActive(nowTs)){
+        const px = player.x + player.w / 2;
+        const py = player.y + player.h / 2;
+
+        for(const o of game.objects){
+          if(o.kind !== "good") continue;
+
+          const ox = o.x + o.w / 2;
+          const oy = o.y + o.h / 2;
+
+          const dx = px - ox;
+          const dy = py - oy;
+          const dist = Math.hypot(dx, dy);
+
+          if(dist > 0.001 && dist < MAGNET.radius){
+            const step = Math.min(MAGNET.pull * dt, dist);
+            o.x += (dx / dist) * step;
+            o.y += (dy / dist) * step;
+          }
+        }
+      }
+
       const p = { x: player.x, y: player.y, w: player.w, h: player.h };
       const keep = [];
       for(const o of game.objects){
         const hit = rectOverlap(p, o);
-        const off = o.y > window.innerHeight + 140;
+        const off = o.y > window.innerHeight + 180;
 
         if(hit){
-          game.score += (o.kind === "good") ? 1 : -1;
-          scoreEl.textContent = String(game.score);
+          if(o.kind === "good"){
+            game.score += 1;
+            scoreEl.textContent = String(game.score);
+          }else if(o.kind === "bad"){
+            game.score -= 1;
+            scoreEl.textContent = String(game.score);
+          }else if(o.kind === "bonus"){
+            game.score += BONUS.points;
+            scoreEl.textContent = String(game.score);
+          }else if(o.kind === "magnet"){
+            game.magnetUntilTs = Math.max(game.magnetUntilTs, nowTs + MAGNET.durationMs);
+          }
           continue;
         }
+
         if(off) continue;
         keep.push(o);
       }
@@ -309,11 +517,16 @@
       ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
 
       for(const o of game.objects){
-        const img = (o.kind === "good") ? goodImg : badImg;
-        if(img.complete && img.naturalWidth > 0){
+        let img = null;
+        if(o.kind === "good") img = goodImg;
+        else if(o.kind === "bad") img = badImg;
+        else if(o.kind === "bonus") img = bonusImg;
+        else if(o.kind === "magnet") img = magnetImg;
+
+        if(img && img.complete && img.naturalWidth > 0){
           ctx.drawImage(img, o.x, o.y, o.w, o.h);
         }else{
-          ctx.fillStyle = (o.kind === "good") ? "rgba(12,18,0,.20)" : "rgba(255,0,0,.20)";
+          ctx.fillStyle = "rgba(12,18,0,.20)";
           ctx.fillRect(o.x, o.y, o.w, o.h);
         }
       }
@@ -323,6 +536,17 @@
       }else{
         ctx.fillStyle = "rgba(12,18,0,.25)";
         ctx.fillRect(player.x, player.y, player.w, player.h);
+      }
+
+      if(magnetActive(performance.now())){
+        const s = 22;
+        const x = player.x + player.w - s + 2;
+        const y = player.y - s + 6;
+        if(magnetImg.complete && magnetImg.naturalWidth > 0){
+          ctx.globalAlpha = 0.95;
+          ctx.drawImage(magnetImg, x, y, s, s);
+          ctx.globalAlpha = 1;
+        }
       }
     }
 
@@ -352,9 +576,10 @@
     });
 
     startBtn.addEventListener("click", start);
-    restartBtn.addEventListener("click", start);
+    restartBtn.addEventListener("click", () => showStartScreen());
 
     resize();
+    showStartScreen();
   </script>
 </body>
 </html>
