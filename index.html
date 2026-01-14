@@ -140,6 +140,13 @@
     .btn:focus{ outline: 3px solid rgba(12,18,0,.25); outline-offset: 3px; }
     .btn:active{ transform: translateY(11px) scale(.99); }
 
+    .btn-row{
+      display: flex;
+      gap: 12px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
     .hidden{ display: none !important; }
 
     .result{
@@ -171,7 +178,10 @@
   <div class="screen" id="startScreen" aria-hidden="false">
     <div>
       <h1 class="title">RAIKU PINEAPPLE GAME</h1>
-      <button class="btn" id="startBtn">Start</button>
+      <div class="btn-row">
+        <button class="btn" id="classicBtn">Classic</button>
+        <button class="btn" id="pineappleBtn">U Pineapple</button>
+      </div>
     </div>
   </div>
 
@@ -194,7 +204,8 @@
     const startScreen = document.getElementById("startScreen");
     const overScreen = document.getElementById("overScreen");
 
-    const startBtn = document.getElementById("startBtn");
+    const classicBtn = document.getElementById("classicBtn");
+    const pineappleBtn = document.getElementById("pineappleBtn");
     const restartBtn = document.getElementById("restartBtn");
     const finalScoreEl = document.getElementById("finalScore");
 
@@ -202,9 +213,7 @@
     function pick(arr){ return arr[(Math.random() * arr.length) | 0]; }
 
     const fallLayer = document.getElementById("fallLayer");
-
     const FALL_SRCS = ["2.png"];
-
     const DENSITY = 1.6;
 
     function makeFallItem(){
@@ -230,7 +239,6 @@
       el.style.setProperty("--o", opacity);
       el.style.setProperty("--r0", r0 + "deg");
       el.style.setProperty("--r1", r1 + "deg");
-
       el.style.animationDelay = (-Math.random() * duration) + "s";
 
       return el;
@@ -245,12 +253,10 @@
     function startFalling(){
       fallLayer.classList.remove("hidden");
       fallLayer.setAttribute("aria-hidden", "false");
-
       fallLayer.innerHTML = "";
+
       const count = desiredFallCount();
-      for(let i = 0; i < count; i++){
-        fallLayer.appendChild(makeFallItem());
-      }
+      for(let i = 0; i < count; i++) fallLayer.appendChild(makeFallItem());
     }
 
     function stopFalling(){
@@ -263,18 +269,39 @@
       return !startScreen.classList.contains("hidden");
     }
 
-    const playerImg = new Image(); playerImg.src = "1.png";
-    const goodImg   = new Image(); goodImg.src   = "2.png";
-    const badImg    = new Image(); badImg.src    = "3.png";
-    const bonusImg  = new Image(); bonusImg.src  = "4.png"; 
-    const magnetImg = new Image(); magnetImg.src = "5.png";
+    const img1 = new Image(); img1.src = "1.png";
+    const img2 = new Image(); img2.src = "2.png";
+    const img3 = new Image(); img3.src = "3.png";
+    const img4 = new Image(); img4.src = "4.png";
+    const img5 = new Image(); img5.src = "5.png";
+
+    const CLASSIC = {
+      playerImg: img1,
+      goodImg: img2,
+      badImg: img3,
+      bonusImg: img4,
+      magnetImg: img5,
+      durationMs: 60_000
+    };
+
+    const PINEAPPLE = {
+      playerImg: img2,
+      enemyImg: img1,
+      durationMs: 60_000,
+
+      stepMs: 5000,
+      incPerStep: 0.18, 
+      baseVyMin: 160,
+      baseVyMax: 320
+    };
 
     const SIZES = {
       player: 84,
       good: 62,
       bad: 70,
       bonus: 66,
-      magnet: 64
+      magnet: 64,
+      enemy: 70
     };
 
     const MAGNET = {
@@ -286,10 +313,11 @@
 
     const BONUS = {
       points: 10,
-      spawnChance: 0.025 
+      spawnChance: 0.025
     };
 
     const game = {
+      mode: "classic",
       running: false,
       durationMs: 60_000,
       startTs: 0,
@@ -299,7 +327,8 @@
       objects: [],
       spawnTimer: 0,
       nextSpawnMs: 350,
-      magnetUntilTs: 0
+      magnetUntilTs: 0,
+      lastSecondAwarded: 0
     };
 
     const player = {
@@ -326,6 +355,10 @@
     }
     window.addEventListener("resize", resize);
 
+    function clearCanvas(){
+      ctx.clearRect(0, 0, canvas.width, canvas.height); 
+    }
+
     function rectOverlap(a, b){
       return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
     }
@@ -334,7 +367,12 @@
       return nowTs < game.magnetUntilTs;
     }
 
-    function spawn(){
+    function pineappleSpeedMult(elapsedMs){
+      const steps = Math.max(0, Math.floor(elapsedMs / PINEAPPLE.stepMs));
+      return 1 + steps * PINEAPPLE.incPerStep;
+    }
+
+    function spawnClassic(){
       const r = Math.random();
 
       if(r < BONUS.spawnChance){
@@ -383,15 +421,43 @@
       game.nextSpawnMs = rand(240, 520);
     }
 
+    function spawnPineapple(nowTs){
+      const elapsedMs = nowTs - game.startTs;
+      const mult = pineappleSpeedMult(elapsedMs);
+
+      const size = SIZES.enemy;
+      const vy = rand(PINEAPPLE.baseVyMin, PINEAPPLE.baseVyMax) * mult;
+
+      game.objects.push({
+        kind: "enemy",
+        x: rand(10, window.innerWidth - size - 10),
+        y: -size - rand(0, 140),
+        w: size,
+        h: size,
+        vy,
+        drift: rand(-18, 18)
+      });
+
+      game.nextSpawnMs = rand(220, 520);
+    }
+
+    function spawn(nowTs){
+      if(game.mode === "pineapple") spawnPineapple(nowTs);
+      else spawnClassic();
+    }
+
     function reset(){
       game.score = 0;
       game.objects = [];
       game.spawnTimer = 0;
       game.nextSpawnMs = 320;
       game.magnetUntilTs = 0;
+      game.lastSecondAwarded = 0;
 
       scoreEl.textContent = String(game.score);
       timeEl.textContent = "60.0";
+
+      game.durationMs = (game.mode === "pineapple" ? PINEAPPLE.durationMs : CLASSIC.durationMs);
 
       player.w = SIZES.player;
       player.h = SIZES.player;
@@ -399,7 +465,17 @@
       player.x = window.innerWidth / 2 - player.w / 2;
     }
 
+    function stopGameLoop(){
+      game.running = false;
+      cancelAnimationFrame(game.raf);
+      game.raf = 0;
+    }
+
     function showStartScreen(){
+      stopGameLoop();
+      game.objects = [];
+      clearCanvas(); 
+
       startScreen.classList.remove("hidden");
       startScreen.setAttribute("aria-hidden", "false");
       overScreen.classList.add("hidden");
@@ -408,8 +484,10 @@
       startFalling();
     }
 
-    function start(){
+    function start(mode){
+      game.mode = mode;
       reset();
+
       game.running = true;
       game.startTs = performance.now();
       game.lastTs = game.startTs;
@@ -427,8 +505,7 @@
     }
 
     function end(){
-      game.running = false;
-      cancelAnimationFrame(game.raf);
+      stopGameLoop();
 
       hud.classList.remove("on");
       finalScoreEl.textContent = String(game.score);
@@ -449,15 +526,20 @@
       game.spawnTimer += dt * 1000;
       while(game.spawnTimer >= game.nextSpawnMs){
         game.spawnTimer -= game.nextSpawnMs;
-        spawn();
+        spawn(nowTs);
       }
 
+      const elapsedMs = nowTs - game.startTs;
+      const pineappleMult = (game.mode === "pineapple") ? pineappleSpeedMult(elapsedMs) : 1;
+
       for(const o of game.objects){
-        o.y += o.vy * dt;
+
+        const mult = (game.mode === "pineapple" && o.kind === "enemy") ? pineappleMult : 1;
+        o.y += (o.vy * mult) * dt;
         o.x += o.drift * dt;
       }
 
-      if(magnetActive(nowTs)){
+      if(game.mode === "classic" && magnetActive(nowTs)){
         const px = player.x + player.w / 2;
         const py = player.y + player.h / 2;
 
@@ -481,24 +563,30 @@
 
       const p = { x: player.x, y: player.y, w: player.w, h: player.h };
       const keep = [];
+
       for(const o of game.objects){
         const hit = rectOverlap(p, o);
         const off = o.y > window.innerHeight + 180;
 
         if(hit){
-          if(o.kind === "good"){
-            game.score += 1;
-            scoreEl.textContent = String(game.score);
-          }else if(o.kind === "bad"){
-            game.score -= 1;
-            scoreEl.textContent = String(game.score);
-          }else if(o.kind === "bonus"){
-            game.score += BONUS.points;
-            scoreEl.textContent = String(game.score);
-          }else if(o.kind === "magnet"){
-            game.magnetUntilTs = Math.max(game.magnetUntilTs, nowTs + MAGNET.durationMs);
+          if(game.mode === "pineapple"){
+            end();
+            return;
+          }else{
+            if(o.kind === "good"){
+              game.score += 1;
+              scoreEl.textContent = String(game.score);
+            }else if(o.kind === "bad"){
+              game.score -= 1;
+              scoreEl.textContent = String(game.score);
+            }else if(o.kind === "bonus"){
+              game.score += BONUS.points;
+              scoreEl.textContent = String(game.score);
+            }else if(o.kind === "magnet"){
+              game.magnetUntilTs = Math.max(game.magnetUntilTs, nowTs + MAGNET.durationMs);
+            }
+            continue;
           }
-          continue;
         }
 
         if(off) continue;
@@ -510,18 +598,32 @@
       const remain = Math.max(0, game.durationMs - elapsed);
       timeEl.textContent = (remain / 1000).toFixed(1);
 
+      if(game.mode === "pineapple"){
+        const seconds = Math.floor(elapsed / 1000);
+        if(seconds !== game.lastSecondAwarded){
+          game.lastSecondAwarded = seconds;
+          game.score = seconds; // 1 point per second
+          scoreEl.textContent = String(game.score);
+        }
+      }
+
       if(remain <= 0) end();
     }
 
     function draw(){
-      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight); // чистим каждый кадр [web:24]
 
       for(const o of game.objects){
         let img = null;
-        if(o.kind === "good") img = goodImg;
-        else if(o.kind === "bad") img = badImg;
-        else if(o.kind === "bonus") img = bonusImg;
-        else if(o.kind === "magnet") img = magnetImg;
+
+        if(game.mode === "pineapple"){
+          img = PINEAPPLE.enemyImg;
+        }else{
+          if(o.kind === "good") img = CLASSIC.goodImg;
+          else if(o.kind === "bad") img = CLASSIC.badImg;
+          else if(o.kind === "bonus") img = CLASSIC.bonusImg;
+          else if(o.kind === "magnet") img = CLASSIC.magnetImg;
+        }
 
         if(img && img.complete && img.naturalWidth > 0){
           ctx.drawImage(img, o.x, o.y, o.w, o.h);
@@ -531,20 +633,23 @@
         }
       }
 
-      if(playerImg.complete && playerImg.naturalWidth > 0){
-        ctx.drawImage(playerImg, player.x, player.y, player.w, player.h);
+      const pImg = (game.mode === "pineapple") ? PINEAPPLE.playerImg : CLASSIC.playerImg;
+      if(pImg.complete && pImg.naturalWidth > 0){
+        ctx.drawImage(pImg, player.x, player.y, player.w, player.h);
       }else{
         ctx.fillStyle = "rgba(12,18,0,.25)";
         ctx.fillRect(player.x, player.y, player.w, player.h);
       }
 
-      if(magnetActive(performance.now())){
+      if(game.mode === "classic" && magnetActive(performance.now())){
         const s = 22;
         const x = player.x + player.w - s + 2;
         const y = player.y - s + 6;
-        if(magnetImg.complete && magnetImg.naturalWidth > 0){
+        const mImg = CLASSIC.magnetImg;
+
+        if(mImg.complete && mImg.naturalWidth > 0){
           ctx.globalAlpha = 0.95;
-          ctx.drawImage(magnetImg, x, y, s, s);
+          ctx.drawImage(mImg, x, y, s, s);
           ctx.globalAlpha = 1;
         }
       }
@@ -552,6 +657,7 @@
 
     function loop(ts){
       if(!game.running) return;
+
       const dt = Math.min(0.033, (ts - game.lastTs) / 1000);
       game.lastTs = ts;
 
@@ -565,7 +671,6 @@
       if(!game.running) return;
 
       if (["ArrowLeft","ArrowRight"].includes(e.key)) e.preventDefault();
-
       if(e.key === "ArrowLeft") keys.left = true;
       if(e.key === "ArrowRight") keys.right = true;
     }, { passive: false });
@@ -575,7 +680,8 @@
       if(e.key === "ArrowRight") keys.right = false;
     });
 
-    startBtn.addEventListener("click", start);
+    classicBtn.addEventListener("click", () => start("classic"));
+    pineappleBtn.addEventListener("click", () => start("pineapple"));
     restartBtn.addEventListener("click", () => showStartScreen());
 
     resize();
@@ -583,3 +689,4 @@
   </script>
 </body>
 </html>
+
