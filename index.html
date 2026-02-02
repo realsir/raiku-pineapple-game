@@ -162,6 +162,28 @@
     @keyframes fadeUp{
       to{ opacity: 1; transform: translateY(0); }
     }
+
+    .chapter-text{
+      position: fixed;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      z-index: 6;
+      pointer-events: none; 
+      opacity: 0;
+      transition: opacity .6s ease;
+      padding: 24px;
+    }
+    .chapter-text.on{ opacity: 1; }
+    .chapter-text .t{
+      max-width: 980px;
+      font-weight: 800;
+      letter-spacing: .02em;
+      line-height: 1.15;
+      font-size: clamp(20px, 3.6vw, 46px);
+      color: rgba(12,18,0,0.95);
+      text-shadow: 0 10px 24px rgba(0,0,0,.12);
+    }
   </style>
 </head>
 
@@ -175,12 +197,17 @@
     <div class="pill">Time: <span id="time">60.0</span>s</div>
   </div>
 
+  <div class="chapter-text hidden" id="chapterText" aria-hidden="true">
+    <div class="t" id="chapterTextInner"></div>
+  </div>
+
   <div class="screen" id="startScreen" aria-hidden="false">
     <div>
       <h1 class="title">RAIKU PINEAPPLE GAME</h1>
       <div class="btn-row">
         <button class="btn" id="classicBtn">Classic</button>
         <button class="btn" id="pineappleBtn">U Pineapple</button>
+        <button class="btn" id="chapter1Btn">Chapter 1</button>
       </div>
     </div>
   </div>
@@ -206,11 +233,16 @@
 
     const classicBtn = document.getElementById("classicBtn");
     const pineappleBtn = document.getElementById("pineappleBtn");
+    const chapter1Btn = document.getElementById("chapter1Btn");
     const restartBtn = document.getElementById("restartBtn");
     const finalScoreEl = document.getElementById("finalScore");
 
+    const chapterText = document.getElementById("chapterText");
+    const chapterTextInner = document.getElementById("chapterTextInner");
+
     function rand(min, max){ return Math.random() * (max - min) + min; }
     function pick(arr){ return arr[(Math.random() * arr.length) | 0]; }
+    function clamp(v, a, b){ return Math.max(a, Math.min(b, v)); }
 
     const fallLayer = document.getElementById("fallLayer");
     const FALL_SRCS = ["2.png"];
@@ -288,11 +320,43 @@
       playerImg: img2,
       enemyImg: img1,
       durationMs: 60_000,
-
       stepMs: 5000,
-      incPerStep: 0.18, 
+      incPerStep: 0.18,
       baseVyMin: 160,
       baseVyMax: 320
+    };
+
+    const CHAPTER1 = {
+      playerImg: img1,
+
+      phase1: {
+        durationMs: 30_000,
+        text: "Hold out for 30 seconds and dodge everything you see.",
+        enemies: [img2, img3, img4],
+        spawnEveryMsMin: 200,
+        spawnEveryMsMax: 420,
+        enemyChance: 1.0
+      },
+
+      phase2: {
+        durationMs: 30_000,
+        text: "Collect pineapples and beware of magnets.",
+        goodImg: img2,
+        enemyImgs: [img5],
+        spawnEveryMsMin: 120,   
+        spawnEveryMsMax: 240,
+        enemyChance: 0.70      
+      },
+
+      phase3: {
+        durationMs: 30_000,
+        text: "Ryku is your broski and all the rest are your opponents!",
+        goodImg: img1,
+        enemyImgs: [img2, img3, img4],
+        spawnEveryMsMin: 160,
+        spawnEveryMsMax: 360,
+        enemyChance: 0.58
+      }
     };
 
     const SIZES = {
@@ -328,7 +392,20 @@
       spawnTimer: 0,
       nextSpawnMs: 350,
       magnetUntilTs: 0,
-      lastSecondAwarded: 0
+      lastSecondAwarded: 0,
+
+      chapter: {
+        phase: 0,       
+        phaseStartTs: 0,
+        message: {
+          active: false,
+          startedTs: 0,
+          showMs: 1200,
+          holdMs: 1200,
+          fadeMs: 1000,
+          text: ""
+        }
+      }
     };
 
     const player = {
@@ -355,10 +432,6 @@
     }
     window.addEventListener("resize", resize);
 
-    function clearCanvas(){
-      ctx.clearRect(0, 0, canvas.width, canvas.height); 
-    }
-
     function rectOverlap(a, b){
       return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
     }
@@ -372,6 +445,46 @@
       return 1 + steps * PINEAPPLE.incPerStep;
     }
 
+    function showChapterMessage(text, nowTs){
+      game.chapter.message.active = true;
+      game.chapter.message.startedTs = nowTs;
+      game.chapter.message.text = text;
+
+      chapterTextInner.textContent = text;
+      chapterText.classList.remove("hidden");
+      chapterText.setAttribute("aria-hidden", "false");
+
+      chapterText.classList.remove("on");
+      requestAnimationFrame(() => chapterText.classList.add("on"));
+    }
+
+    function hideChapterMessage(){
+      chapterText.classList.remove("on");
+      setTimeout(() => {
+        chapterText.classList.add("hidden");
+        chapterText.setAttribute("aria-hidden", "true");
+      }, 650);
+    }
+
+    function chapterMessageDone(nowTs){
+      const m = game.chapter.message;
+      if(!m.active) return true;
+
+      const t = nowTs - m.startedTs;
+      const total = m.showMs + m.holdMs + m.fadeMs;
+      if(t >= total){
+        m.active = false;
+        hideChapterMessage();
+        return true;
+      }
+
+      if(t >= m.showMs + m.holdMs){
+        chapterText.classList.remove("on");
+      }
+
+      return false;
+    }
+
     function spawnClassic(){
       const r = Math.random();
 
@@ -379,10 +492,10 @@
         const size = SIZES.bonus;
         game.objects.push({
           kind: "bonus",
+          img: CLASSIC.bonusImg,
           x: rand(10, window.innerWidth - size - 10),
           y: -size - rand(0, 140),
-          w: size,
-          h: size,
+          w: size, h: size,
           vy: rand(150, 260),
           drift: rand(-18, 18)
         });
@@ -394,10 +507,10 @@
         const size = SIZES.magnet;
         game.objects.push({
           kind: "magnet",
+          img: CLASSIC.magnetImg,
           x: rand(10, window.innerWidth - size - 10),
           y: -size - rand(0, 140),
-          w: size,
-          h: size,
+          w: size, h: size,
           vy: rand(150, 260),
           drift: rand(-18, 18)
         });
@@ -410,10 +523,10 @@
 
       game.objects.push({
         kind: good ? "good" : "bad",
+        img: good ? CLASSIC.goodImg : CLASSIC.badImg,
         x: rand(10, window.innerWidth - size - 10),
         y: -size - rand(0, 140),
-        w: size,
-        h: size,
+        w: size, h: size,
         vy: rand(120, 280),
         drift: rand(-18, 18)
       });
@@ -430,10 +543,10 @@
 
       game.objects.push({
         kind: "enemy",
+        img: PINEAPPLE.enemyImg,
         x: rand(10, window.innerWidth - size - 10),
         y: -size - rand(0, 140),
-        w: size,
-        h: size,
+        w: size, h: size,
         vy,
         drift: rand(-18, 18)
       });
@@ -441,8 +554,73 @@
       game.nextSpawnMs = rand(220, 520);
     }
 
+    function chapterPhaseConfig(){
+      if(game.chapter.phase === 1) return CHAPTER1.phase1;
+      if(game.chapter.phase === 2) return CHAPTER1.phase2;
+      return CHAPTER1.phase3;
+    }
+
+    function spawnChapter1(nowTs){
+      const cfg = chapterPhaseConfig();
+
+      game.nextSpawnMs = rand(cfg.spawnEveryMsMin, cfg.spawnEveryMsMax);
+
+      const fast = (game.chapter.phase === 2);
+      const vy = fast ? rand(220, 420) : rand(170, 330);
+      const drift = rand(-22, 22);
+
+      const isEnemy = Math.random() < cfg.enemyChance;
+
+      if(game.chapter.phase === 1){
+        const img = pick(cfg.enemies);
+        const size = SIZES.enemy;
+        game.objects.push({
+          kind: "c1_enemy",
+          img,
+          x: rand(10, window.innerWidth - size - 10),
+          y: -size - rand(0, 140),
+          w: size, h: size,
+          vy,
+          drift
+        });
+        return;
+      }
+
+      if(game.chapter.phase === 2){
+        const img = isEnemy ? cfg.enemyImgs[0] : cfg.goodImg; 
+        const kind = isEnemy ? "c1_enemy" : "c1_good";
+        const size = isEnemy ? SIZES.magnet : SIZES.good;
+
+        game.objects.push({
+          kind,
+          img,
+          x: rand(10, window.innerWidth - size - 10),
+          y: -size - rand(0, 140),
+          w: size, h: size,
+          vy,
+          drift
+        });
+        return;
+      }
+
+      const img = isEnemy ? pick(cfg.enemyImgs) : cfg.goodImg; 
+      const kind = isEnemy ? "c1_enemy" : "c1_good";
+      const size = isEnemy ? SIZES.enemy : SIZES.player; 
+
+      game.objects.push({
+        kind,
+        img,
+        x: rand(10, window.innerWidth - size - 10),
+        y: -size - rand(0, 140),
+        w: size, h: size,
+        vy,
+        drift
+      });
+    }
+
     function spawn(nowTs){
       if(game.mode === "pineapple") spawnPineapple(nowTs);
+      else if(game.mode === "chapter1") spawnChapter1(nowTs);
       else spawnClassic();
     }
 
@@ -454,10 +632,20 @@
       game.magnetUntilTs = 0;
       game.lastSecondAwarded = 0;
 
+      game.chapter.phase = 0;
+      game.chapter.phaseStartTs = 0;
+      game.chapter.message.active = false;
+      chapterText.classList.add("hidden");
+      chapterText.classList.remove("on");
+      chapterText.setAttribute("aria-hidden", "true");
+
       scoreEl.textContent = String(game.score);
       timeEl.textContent = "60.0";
 
-      game.durationMs = (game.mode === "pineapple" ? PINEAPPLE.durationMs : CLASSIC.durationMs);
+      game.durationMs =
+        (game.mode === "pineapple") ? PINEAPPLE.durationMs :
+        (game.mode === "classic") ? CLASSIC.durationMs :
+        (CHAPTER1.phase1.durationMs + CHAPTER1.phase2.durationMs + CHAPTER1.phase3.durationMs);
 
       player.w = SIZES.player;
       player.h = SIZES.player;
@@ -474,7 +662,7 @@
     function showStartScreen(){
       stopGameLoop();
       game.objects = [];
-      clearCanvas(); 
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
 
       startScreen.classList.remove("hidden");
       startScreen.setAttribute("aria-hidden", "false");
@@ -501,15 +689,19 @@
       hud.classList.add("on");
       stopFalling();
 
+      if(game.mode === "chapter1"){
+        game.chapter.phase = 1;
+        game.chapter.phaseStartTs = game.startTs;
+        showChapterMessage(CHAPTER1.phase1.text, game.startTs);
+      }
+
       game.raf = requestAnimationFrame(loop);
     }
 
     function end(){
       stopGameLoop();
-
       hud.classList.remove("on");
       finalScoreEl.textContent = String(game.score);
-
       overScreen.classList.remove("hidden");
       overScreen.setAttribute("aria-hidden", "false");
     }
@@ -521,7 +713,19 @@
 
       player.vx = dir * player.speed;
       player.x += player.vx * dt;
-      player.x = Math.max(10, Math.min(window.innerWidth - player.w - 10, player.x));
+      player.x = clamp(player.x, 10, window.innerWidth - player.w - 10);
+
+      if(game.mode === "chapter1" && game.chapter.message.active){
+        const cfg = chapterPhaseConfig();
+        timeEl.textContent = (cfg.durationMs / 1000).toFixed(1);
+
+        chapterMessageDone(nowTs);
+        if(game.chapter.message.active) return;
+
+        game.chapter.phaseStartTs = nowTs;
+        game.spawnTimer = 0;
+        game.nextSpawnMs = 120;
+      }
 
       game.spawnTimer += dt * 1000;
       while(game.spawnTimer >= game.nextSpawnMs){
@@ -533,7 +737,6 @@
       const pineappleMult = (game.mode === "pineapple") ? pineappleSpeedMult(elapsedMs) : 1;
 
       for(const o of game.objects){
-
         const mult = (game.mode === "pineapple" && o.kind === "enemy") ? pineappleMult : 1;
         o.y += (o.vy * mult) * dt;
         o.x += o.drift * dt;
@@ -572,16 +775,25 @@
           if(game.mode === "pineapple"){
             end();
             return;
-          }else{
-            if(o.kind === "good"){
+          }
+
+          if(game.mode === "chapter1"){
+            if(o.kind === "c1_enemy"){
+              end();
+              return;
+            }
+            if(o.kind === "c1_good"){
               game.score += 1;
               scoreEl.textContent = String(game.score);
+              continue;
+            }
+          }else{
+            if(o.kind === "good"){
+              game.score += 1; scoreEl.textContent = String(game.score);
             }else if(o.kind === "bad"){
-              game.score -= 1;
-              scoreEl.textContent = String(game.score);
+              game.score -= 1; scoreEl.textContent = String(game.score);
             }else if(o.kind === "bonus"){
-              game.score += BONUS.points;
-              scoreEl.textContent = String(game.score);
+              game.score += BONUS.points; scoreEl.textContent = String(game.score);
             }else if(o.kind === "magnet"){
               game.magnetUntilTs = Math.max(game.magnetUntilTs, nowTs + MAGNET.durationMs);
             }
@@ -594,6 +806,33 @@
       }
       game.objects = keep;
 
+      if(game.mode === "chapter1"){
+        const cfg = chapterPhaseConfig();
+        const phaseElapsed = nowTs - game.chapter.phaseStartTs;
+        const phaseRemain = Math.max(0, cfg.durationMs - phaseElapsed);
+        timeEl.textContent = (phaseRemain / 1000).toFixed(1);
+
+        if(phaseRemain <= 0){
+          game.objects = [];
+
+          if(game.chapter.phase === 1){
+            game.chapter.phase = 2;
+            showChapterMessage(CHAPTER1.phase2.text, nowTs);
+            return;
+          }
+          if(game.chapter.phase === 2){
+            game.chapter.phase = 3;
+            showChapterMessage(CHAPTER1.phase3.text, nowTs);
+            return;
+          }
+
+          end();
+          return;
+        }
+
+        return;
+      }
+
       const elapsed = nowTs - game.startTs;
       const remain = Math.max(0, game.durationMs - elapsed);
       timeEl.textContent = (remain / 1000).toFixed(1);
@@ -602,7 +841,7 @@
         const seconds = Math.floor(elapsed / 1000);
         if(seconds !== game.lastSecondAwarded){
           game.lastSecondAwarded = seconds;
-          game.score = seconds; // 1 point per second
+          game.score = seconds;
           scoreEl.textContent = String(game.score);
         }
       }
@@ -611,20 +850,10 @@
     }
 
     function draw(){
-      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight); // чистим каждый кадр [web:24]
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
 
       for(const o of game.objects){
-        let img = null;
-
-        if(game.mode === "pineapple"){
-          img = PINEAPPLE.enemyImg;
-        }else{
-          if(o.kind === "good") img = CLASSIC.goodImg;
-          else if(o.kind === "bad") img = CLASSIC.badImg;
-          else if(o.kind === "bonus") img = CLASSIC.bonusImg;
-          else if(o.kind === "magnet") img = CLASSIC.magnetImg;
-        }
-
+        const img = o.img;
         if(img && img.complete && img.naturalWidth > 0){
           ctx.drawImage(img, o.x, o.y, o.w, o.h);
         }else{
@@ -633,7 +862,11 @@
         }
       }
 
-      const pImg = (game.mode === "pineapple") ? PINEAPPLE.playerImg : CLASSIC.playerImg;
+      const pImg =
+        (game.mode === "pineapple") ? PINEAPPLE.playerImg :
+        (game.mode === "chapter1") ? CHAPTER1.playerImg :
+        CLASSIC.playerImg;
+
       if(pImg.complete && pImg.naturalWidth > 0){
         ctx.drawImage(pImg, player.x, player.y, player.w, player.h);
       }else{
@@ -657,7 +890,6 @@
 
     function loop(ts){
       if(!game.running) return;
-
       const dt = Math.min(0.033, (ts - game.lastTs) / 1000);
       game.lastTs = ts;
 
@@ -669,7 +901,6 @@
 
     window.addEventListener("keydown", (e) => {
       if(!game.running) return;
-
       if (["ArrowLeft","ArrowRight"].includes(e.key)) e.preventDefault();
       if(e.key === "ArrowLeft") keys.left = true;
       if(e.key === "ArrowRight") keys.right = true;
@@ -682,6 +913,7 @@
 
     classicBtn.addEventListener("click", () => start("classic"));
     pineappleBtn.addEventListener("click", () => start("pineapple"));
+    chapter1Btn.addEventListener("click", () => start("chapter1"));
     restartBtn.addEventListener("click", () => showStartScreen());
 
     resize();
